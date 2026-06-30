@@ -1,0 +1,42 @@
+name = "worker-web"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# ── Published content (read-only) ─────────────────────────────────────────────
+# The SAME database worker-cms publishes to (its PUBLISHED_DB / "cms-published").
+# This site only ever issues SELECTs against it. The schema is OWNED by worker-cms
+# (cms/migrations/published) — we deliberately do NOT set `migrations_dir` here so
+# this Worker can never mutate or re-migrate the shared database. The local copy
+# under ./migrations/published exists only to bootstrap `wrangler dev --local`
+# and the test runner.
+[[d1_databases]]
+binding = "PUBLISHED_DB"
+database_name = "cms-published"
+database_id = "94cc01db-8028-48eb-923f-e440423aeb3f"
+
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+# ── Rate limiting (per-colo, IP-keyed) ────────────────────────────────────────
+# Cheap abuse / scraper brake in front of the public pages. Optional: the code
+# degrades gracefully when the binding is absent (e.g. in tests).
+[[unsafe.bindings]]
+name = "PAGE_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "2001"
+simple = { limit = 120, period = 60 }
+
+[vars]
+# Public canonical origin. Off-canonical hostnames are 308-redirected here, which
+# defuses host-header / cache-poisoning tricks. Localhost is exempt.
+CANONICAL_ORIGIN = "https://www.eventuai.com"
+SITE_TITLE = "Eventuai"
+# Language token resolution for localized lect values.
+DEFAULT_LANGUAGE = "en"
+# Fallback timezone for pages whose row has no `timezone` (UTC offset or IANA name).
+DEFAULT_TIMEZONE = "+0800"
+# Edge cache lifetime (seconds) for content responses. Republishing is eventually
+# consistent within this window; keep it short until a purge webhook exists.
+CACHE_MAX_AGE = "60"
+CACHE_STALE_WHILE_REVALIDATE = "600"

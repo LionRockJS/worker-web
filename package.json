@@ -1,0 +1,23 @@
+{
+  "name": "worker-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public website that renders pages published by worker-cms (read-only).",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "deploy": "wrangler deploy",
+    "type-check": "tsc --noEmit",
+    "test": "vitest run",
+    "db:setup:local": "wrangler d1 execute cms-published --local --file=./migrations/published/0001_published_schema.sql && wrangler d1 execute cms-published --local --file=./seed/dev-seed.sql"
+  },
+  "dependencies": {
+    "hono": "^4.12.23"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.16.12",
+    "@cloudflare/workers-types": "^4.20260603.1",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.8",
+    "wrangler": "^4.97.0"
+  }
+}

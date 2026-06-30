@@ -1,0 +1,5 @@
+# worker-web has no secrets: it reads the published D1 through a binding, not a
+# credential, and serves only public read-only content. This file is a placeholder
+# for local var overrides (copy to .dev.vars). Prefer setting vars in wrangler.toml.
+#
+# CANONICAL_ORIGIN="http://localhost:8787"
