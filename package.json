@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
-    "db:setup:local": "wrangler d1 execute cms-published --local --file=./migrations/published/0001_published_schema.sql && wrangler d1 execute cms-published --local --file=./seed/dev-seed.sql"
+    "db:setup:local": "wrangler d1 execute cms-published --local --file=./migrations/published/0001_published_schema.sql && wrangler d1 execute cms-published --local --file=./seed/dev-seed.sql",
+    "dev-cms": "wrangler dev --local --port 8799 --persist-to ../cms/.wrangler/state"
   },
   "dependencies": {
     "hono": "^4.12.23"
