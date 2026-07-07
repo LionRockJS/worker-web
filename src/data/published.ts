@@ -10,10 +10,16 @@ import type { LivePageRow, LiveTagRow } from '../types';
 const PAGE_COLUMNS =
   'id, uuid, created_at, updated_at, name, slug, weight, start, end, timezone, page_type, lect, page_id, creator, editors';
 
+// worker-rsvp stores public RSVP submissions as rows in this same table
+// (contract: worker-cms src/publish/README.md). They are PRIVATE — emails,
+// answers — so every query without an explicit page_type filter must exclude
+// them. COALESCE keeps NULL-typed pages visible (NOT IN is NULL-hostile).
+const NOT_A_SUBMISSION = "COALESCE(page_type, '') NOT IN ('rsvp_response', 'rsvp_registration')";
+
 /** A single published page by its slug, or null. */
 export async function getPageBySlug(db: D1Database, slug: string): Promise<LivePageRow | null> {
   return db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE slug = ? LIMIT 1`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE slug = ? AND ${NOT_A_SUBMISSION} LIMIT 1`)
     .bind(slug)
     .first<LivePageRow>();
 }
@@ -30,7 +36,7 @@ export async function listPagesByType(db: D1Database, pageType: string): Promise
 /** Every published page (used for the home listing and sitemap). */
 export async function listAllPages(db: D1Database, limit = 500): Promise<LivePageRow[]> {
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages ORDER BY weight ASC, updated_at DESC LIMIT ?`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE ${NOT_A_SUBMISSION} ORDER BY weight ASC, updated_at DESC LIMIT ?`)
     .bind(limit)
     .all<LivePageRow>();
   return results;

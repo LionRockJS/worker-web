@@ -30,6 +30,16 @@ beforeEach(async () => {
     JSON.stringify({ name: { en: 'Future Thing' } }),
   ).run();
 
+  // A worker-rsvp submission row (negative id, private data) — lives in the
+  // same table but must never be publicly visible on this site.
+  await env.PUBLISHED_DB.prepare(
+    `INSERT INTO live_pages (id, uuid, name, slug, weight, start, end, timezone, page_type, lect)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    -3, 'cccccccc-3333-4ccc-8ccc-cccccccccccc', 'Grace Hopper — confirmed', 'response-9-1234', 5, null, null, null, 'rsvp_response',
+    JSON.stringify({ _type: 'rsvp_response', status: 'confirmed', email: 'grace@example.com' }),
+  ).run();
+
   await env.PUBLISHED_DB.prepare('INSERT INTO live_tags (tag_id, slug, name, weight) VALUES (?, ?, ?, ?)')
     .bind(42, 'news', 'News', 1).run();
   await env.PUBLISHED_DB.prepare('INSERT INTO live_page_tags (page_id, tag_id, weight) VALUES (?, ?, ?)')
@@ -55,6 +65,12 @@ describe('single page', () => {
   it('404s a missing slug', async () => {
     expect((await request('/nope')).status).toBe(404);
   });
+
+  it('404s an RSVP submission row even by its exact slug', async () => {
+    const res = await request('/response-9-1234');
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain('grace@example.com');
+  });
 });
 
 describe('listings', () => {
@@ -62,6 +78,7 @@ describe('listings', () => {
     const html = await (await request('/')).text();
     expect(html).toContain('href="/hello"');
     expect(html).not.toContain('Future Thing');
+    expect(html).not.toContain('Grace Hopper'); // submission rows stay private
   });
 
   it('lists by type', async () => {
@@ -101,6 +118,7 @@ describe('operational endpoints', () => {
     const xml = await (await request('/sitemap.xml')).text();
     expect(xml).toContain('/hello');
     expect(xml).not.toContain('/future');
+    expect(xml).not.toContain('response-9-1234'); // submission rows stay private
   });
 
   it('serves the stylesheet as text/css', async () => {
