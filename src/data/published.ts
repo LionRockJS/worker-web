@@ -10,16 +10,24 @@ import type { LivePageRow, LiveTagRow } from '../types';
 const PAGE_COLUMNS =
   'id, uuid, created_at, updated_at, name, slug, weight, start, end, timezone, page_type, lect, page_id, creator, editors';
 
-// worker-rsvp stores public RSVP submissions as rows in this same table
-// (contract: worker-cms src/publish/README.md). They are PRIVATE — emails,
-// answers — so every query without an explicit page_type filter must exclude
-// them. COALESCE keeps NULL-typed pages visible (NOT IN is NULL-hostile).
-const NOT_A_SUBMISSION = "COALESCE(page_type, '') NOT IN ('rsvp_response', 'rsvp_registration')";
+// live_pages also holds rows that are NOT public site content:
+//  - worker-rsvp submission rows (rsvp_response / rsvp_registration —
+//    contract: worker-cms src/publish/README.md), and
+//  - the events plugin's auto-published operational pages (guest, mail_list,
+//    edm, label), which worker-rsvp reads behind HMAC-signed links.
+// All of them carry PII (emails, phones, answers) — EVERY query in this
+// module must exclude them, including type/tag lookups where the attacker
+// picks the filter value. COALESCE keeps NULL-typed pages visible (NOT IN is
+// NULL-hostile).
+const PRIVATE_TYPES = ['rsvp_response', 'rsvp_registration', 'guest', 'mail_list', 'edm', 'label'] as const;
+const isPublicSql = (column = 'page_type'): string =>
+  `COALESCE(${column}, '') NOT IN (${PRIVATE_TYPES.map((t) => `'${t}'`).join(', ')})`;
+const IS_PUBLIC = isPublicSql();
 
 /** A single published page by its slug, or null. */
 export async function getPageBySlug(db: D1Database, slug: string): Promise<LivePageRow | null> {
   return db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE slug = ? AND ${NOT_A_SUBMISSION} LIMIT 1`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE slug = ? AND ${IS_PUBLIC} LIMIT 1`)
     .bind(slug)
     .first<LivePageRow>();
 }
@@ -27,7 +35,7 @@ export async function getPageBySlug(db: D1Database, slug: string): Promise<LiveP
 /** All published pages of a page type, lightest weight first. */
 export async function listPagesByType(db: D1Database, pageType: string): Promise<LivePageRow[]> {
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE page_type = ? ORDER BY weight ASC, name ASC`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE page_type = ? AND ${IS_PUBLIC} ORDER BY weight ASC, name ASC`)
     .bind(pageType)
     .all<LivePageRow>();
   return results;
@@ -36,7 +44,7 @@ export async function listPagesByType(db: D1Database, pageType: string): Promise
 /** Every published page (used for the home listing and sitemap). */
 export async function listAllPages(db: D1Database, limit = 500): Promise<LivePageRow[]> {
   const { results } = await db
-    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE ${NOT_A_SUBMISSION} ORDER BY weight ASC, updated_at DESC LIMIT ?`)
+    .prepare(`SELECT ${PAGE_COLUMNS} FROM live_pages WHERE ${IS_PUBLIC} ORDER BY weight ASC, updated_at DESC LIMIT ?`)
     .bind(limit)
     .all<LivePageRow>();
   return results;
@@ -64,7 +72,7 @@ export async function listPagesByTagId(db: D1Database, tagId: number): Promise<L
         `SELECT ${PAGE_COLUMNS.split(', ').map((c) => `p.${c}`).join(', ')}
          FROM live_pages p
          JOIN live_page_tags t ON t.page_id = p.id
-         WHERE t.tag_id = ?
+         WHERE t.tag_id = ? AND ${isPublicSql('p.page_type')}
          ORDER BY t.weight ASC, p.weight ASC, p.name ASC`,
       )
       .bind(tagId)
@@ -82,7 +90,11 @@ export async function listTags(db: D1Database): Promise<LiveTagRow[]> {
       .prepare(
         `SELECT t.tag_id, t.slug, t.name, t.weight
          FROM live_tags t
-         WHERE EXISTS (SELECT 1 FROM live_page_tags l WHERE l.tag_id = t.tag_id)
+         WHERE EXISTS (
+           SELECT 1 FROM live_page_tags l
+           JOIN live_pages p ON p.id = l.page_id
+           WHERE l.tag_id = t.tag_id AND ${isPublicSql('p.page_type')}
+         )
          ORDER BY t.weight ASC, t.name ASC`,
       )
       .all<LiveTagRow>();

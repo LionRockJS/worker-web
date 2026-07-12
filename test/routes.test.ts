@@ -40,10 +40,32 @@ beforeEach(async () => {
     JSON.stringify({ _type: 'rsvp_response', status: 'confirmed', email: 'grace@example.com' }),
   ).run();
 
+  // An events-plugin auto-published guest — slug is derived from the real
+  // name by the CMS, lect holds PII. Private on this site, like submissions.
+  await env.PUBLISHED_DB.prepare(
+    `INSERT INTO live_pages (id, uuid, name, slug, weight, start, end, timezone, page_type, lect)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    4, 'dddddddd-4444-4ddd-8ddd-dddddddddddd', 'Ada Lovelace', 'ada-lovelace', 3, null, null, null, 'guest',
+    JSON.stringify({ name: { en: 'Ada Lovelace' }, email: 'ada@example.com', phone: '+44 555 0100' }),
+  ).run();
+
+  // A worker-rsvp public-registration row (negative id, full PII lect).
+  await env.PUBLISHED_DB.prepare(
+    `INSERT INTO live_pages (id, uuid, name, slug, weight, start, end, timezone, page_type, lect)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    -5, 'eeeeeeee-5555-4eee-8eee-eeeeeeeeeeee', 'Alan Turing', 'registration-7-5678', 6, null, null, null, 'rsvp_registration',
+    JSON.stringify({ _type: 'rsvp_registration', name: 'Alan Turing', email: 'alan@example.com' }),
+  ).run();
+
   await env.PUBLISHED_DB.prepare('INSERT INTO live_tags (tag_id, slug, name, weight) VALUES (?, ?, ?, ?)')
     .bind(42, 'news', 'News', 1).run();
   await env.PUBLISHED_DB.prepare('INSERT INTO live_page_tags (page_id, tag_id, weight) VALUES (?, ?, ?)')
     .bind(1, 42, 1).run();
+  // Tag the guest too — tag listings must not become a side channel.
+  await env.PUBLISHED_DB.prepare('INSERT INTO live_page_tags (page_id, tag_id, weight) VALUES (?, ?, ?)')
+    .bind(4, 42, 2).run();
 });
 
 describe('single page', () => {
@@ -71,6 +93,14 @@ describe('single page', () => {
     expect(res.status).toBe(404);
     expect(await res.text()).not.toContain('grace@example.com');
   });
+
+  it('404s an auto-published guest page even by its exact (name-derived) slug', async () => {
+    const res = await request('/ada-lovelace');
+    expect(res.status).toBe(404);
+    const html = await res.text();
+    expect(html).not.toContain('ada@example.com');
+    expect(html).not.toContain('+44 555 0100');
+  });
 });
 
 describe('listings', () => {
@@ -79,6 +109,7 @@ describe('listings', () => {
     expect(html).toContain('href="/hello"');
     expect(html).not.toContain('Future Thing');
     expect(html).not.toContain('Grace Hopper'); // submission rows stay private
+    expect(html).not.toContain('Ada Lovelace'); // guest rows stay private
   });
 
   it('lists by type', async () => {
@@ -91,10 +122,23 @@ describe('listings', () => {
     expect((await request('/type/nope')).status).toBe(404);
   });
 
-  it('lists by tag', async () => {
+  it('404s type listings of private page types (names must not enumerate)', async () => {
+    for (const pageType of ['guest', 'rsvp_response', 'rsvp_registration', 'mail_list', 'edm', 'label']) {
+      const res = await request(`/type/${pageType}`);
+      expect(res.status, `/type/${pageType}`).toBe(404);
+      const html = await res.text();
+      expect(html).not.toContain('Ada Lovelace');
+      expect(html).not.toContain('Grace Hopper');
+      expect(html).not.toContain('Alan Turing');
+    }
+  });
+
+  it('lists by tag, hiding tagged private pages', async () => {
     const res = await request('/tag/news');
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('href="/hello"');
+    const html = await res.text();
+    expect(html).toContain('href="/hello"');
+    expect(html).not.toContain('Ada Lovelace');
   });
 
   it('404s an unknown tag', async () => {
@@ -119,6 +163,7 @@ describe('operational endpoints', () => {
     expect(xml).toContain('/hello');
     expect(xml).not.toContain('/future');
     expect(xml).not.toContain('response-9-1234'); // submission rows stay private
+    expect(xml).not.toContain('ada-lovelace'); // guest rows stay private
   });
 
   it('serves the stylesheet as text/css', async () => {
